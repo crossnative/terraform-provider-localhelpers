@@ -9,8 +9,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -29,9 +27,8 @@ type fileDifferResource struct {
 }
 
 type fileDifferResourceModel struct {
-	FilePath          types.String `tfsdk:"file_path"`
-	Sha256Current     types.String `tfsdk:"sha256_current"`
-	Sha256OnLastApply types.String `tfsdk:"sha256_on_last_apply"`
+	FilePath types.String `tfsdk:"file_path"`
+	Sha256   types.String `tfsdk:"sha256"`
 }
 
 // Metadata returns the resource type name.
@@ -47,16 +44,9 @@ func (r *fileDifferResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Description: "path to the file",
 				Required:    true,
 			},
-			"sha256_current": schema.StringAttribute{
+			"sha256": schema.StringAttribute{
 				Description: "Sha256 hash of the file content",
 				Required:    true,
-			},
-			"sha256_on_last_apply": schema.StringAttribute{
-				Description: "Sha256 hash of the file content",
-				Computed:    true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
 			},
 		},
 	}
@@ -77,8 +67,7 @@ func (r *fileDifferResource) Create(ctx context.Context, req resource.CreateRequ
 		resp.Diagnostics.AddError("Couldn't read hash", err.Error())
 		return
 	}
-	plan.Sha256OnLastApply = types.StringValue(*hash)
-	plan.Sha256Current = types.StringValue(*hash)
+	plan.Sha256 = types.StringValue(*hash)
 
 	// Set state to fully populated data
 	diags = resp.State.Set(ctx, plan)
@@ -130,8 +119,7 @@ func (r *fileDifferResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	plan.Sha256OnLastApply = types.StringValue(*hash)
-	plan.Sha256Current = types.StringValue(*hash)
+	plan.Sha256 = types.StringValue(*hash)
 
 	diags = resp.State.Set(ctx, plan)
 	resp.Diagnostics.Append(diags...)
