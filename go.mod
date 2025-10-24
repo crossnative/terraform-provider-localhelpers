@@ -1,4 +1,4 @@
-module terraform-provider-azurecnp
+module terraform-provider-localhelpers
 
 go 1.24.0
 
