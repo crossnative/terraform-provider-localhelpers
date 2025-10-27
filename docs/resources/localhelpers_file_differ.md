@@ -23,7 +23,7 @@ resource "azurerm_storage_share_file" "index" {
   storage_share_id = azurerm_storage_share.nginx_html.id
   source           = localhelpers_file_differ.test.file_path
   lifecycle {
-    replace_triggered_by = [localhelpers_file_differ.test]
+    replace_triggered_by = [localhelpers_file_differ.index]
   }
 }
 ```
