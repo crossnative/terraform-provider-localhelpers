@@ -27,3 +27,31 @@ resource "azurerm_storage_share_file" "index" {
   }
 }
 ```
+### with terraform templating
+```terraform
+locals {
+  index_content = templatefile("${path.module}/files/index.html", {
+    custom_placeholder = "test420"
+  })
+}
+
+resource "local_file" "index" {
+  filename = "${path.module}/files/index.html"
+  content  = local.index_content
+}
+
+resource "localhelpers_file_differ" "test" {
+  file_path = local_file.index.filename
+  sha256    = sha256(local.index_content)
+}
+
+resource "azurerm_storage_share_file" "index" {
+  name             = "index.html"
+  storage_share_id = azurerm_storage_share.nginx_html.id
+  source           = localhelpers_file_differ.test.file_path
+  depends_on       = [local_file.index]
+  lifecycle {
+    replace_triggered_by = [localhelpers_file_differ.test]
+  }
+}
+```
