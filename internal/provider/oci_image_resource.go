@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -15,6 +16,7 @@ import (
 // Ensure the implementation satisfies the expected interfaces.
 var (
 	_ resource.Resource                = &ociImageResource{}
+	_ resource.ResourceWithConfigure   = &ociImageResource{}
 	_ resource.ResourceWithImportState = &ociImageResource{}
 )
 
@@ -25,6 +27,7 @@ func NewOciImageResource() resource.Resource {
 
 // ociRegistryResource is the resource implementation.
 type ociImageResource struct {
+	ProviderModel *configuredProviderModel
 }
 
 func (r *ociImageResource) ImportState(ctx context.Context, request resource.ImportStateRequest, response *resource.ImportStateResponse) {
@@ -64,11 +67,11 @@ func (r *ociImageResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			},
 			"target_username": schema.StringAttribute{
 				Description: "username of target registry",
-				Required:    true,
+				Optional:    true,
 			},
 			"target_password": schema.StringAttribute{
 				Description: "password of target registry",
-				Required:    true,
+				Optional:    true,
 				Sensitive:   true,
 			},
 			"source_reference": schema.StringAttribute{
@@ -81,11 +84,11 @@ func (r *ociImageResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			},
 			"source_username": schema.StringAttribute{
 				Description: "username of source registry",
-				Required:    true,
+				Optional:    true,
 			},
 			"source_password": schema.StringAttribute{
 				Description: "password of source registry",
-				Required:    true,
+				Optional:    true,
 			},
 			"prevent_override": schema.BoolAttribute{
 				Optional: true,
@@ -98,6 +101,24 @@ func (r *ociImageResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 	}
 }
 
+func (r *ociImageResource) Configure(ctx context.Context, request resource.ConfigureRequest, response *resource.ConfigureResponse) {
+	if request.ProviderData == nil {
+		return
+	}
+
+	providerModel, ok := request.ProviderData.(*configuredProviderModel)
+
+	if !ok {
+		response.Diagnostics.AddError(
+			"Unexpected Resource Configure Type",
+			fmt.Sprintf("Expected *configuredProviderModel, got: %T. Please report this issue to the provider developers.", request.ProviderData),
+		)
+		return
+	}
+
+	r.ProviderModel = providerModel
+}
+
 // Create a new resource.
 func (r *ociImageResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	// Retrieve values from plan
@@ -108,7 +129,7 @@ func (r *ociImageResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	client, sourceRef, targetRef, err := prepClient(plan)
+	client, sourceRef, targetRef, err := r.prepClient(plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to instantiate Registry Client", err.Error())
 		return
@@ -152,7 +173,7 @@ func (r *ociImageResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 
-	client, sourceRef, targetRef, err := prepClient(state)
+	client, sourceRef, targetRef, err := r.prepClient(state)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to instantiate Registry Client", err.Error())
 		return
@@ -187,7 +208,7 @@ func (r *ociImageResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	client, sourceRef, targetRef, err := prepClient(plan)
+	client, sourceRef, targetRef, err := r.prepClient(plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to instantiate Registry Client", err.Error())
 		return
@@ -229,7 +250,7 @@ func (r *ociImageResource) Delete(ctx context.Context, req resource.DeleteReques
 		return
 	}
 
-	client, _, targetRef, err := prepClient(state)
+	client, _, targetRef, err := r.prepClient(state)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to instantiate Registry Client", err.Error())
 		return
@@ -242,25 +263,55 @@ func (r *ociImageResource) Delete(ctx context.Context, req resource.DeleteReques
 	}
 }
 
-func prepClient(plan subscriptionPoolLeaseResourceModel) (*regclient.RegClient, *ref.Ref, *ref.Ref, error) {
+func (r *ociImageResource) prepClient(plan subscriptionPoolLeaseResourceModel) (*regclient.RegClient, *ref.Ref, *ref.Ref, error) {
 	sourceRef, err := ref.New(plan.SourceReference.ValueString())
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	var sourceUsername string
+	var sourcePassword string
+	if plan.SourceUsername.ValueString() != "" && plan.SourcePassword.ValueString() != "" {
+		sourceUsername = plan.SourceUsername.ValueString()
+		sourcePassword = plan.SourcePassword.ValueString()
+	} else {
+		creds := r.ProviderModel.GetCredentialsFor(sourceRef.Registry)
+		if creds != nil {
+			sourceUsername = creds.Username
+			sourcePassword = creds.Password
+		} else {
+			sourceUsername = ""
+			sourcePassword = ""
+		}
+	}
 	sourceReg := config.Host{
 		Name: sourceRef.Registry,
-		User: plan.SourceUsername.ValueString(),
-		Pass: plan.SourcePassword.ValueString(),
+		User: sourceUsername,
+		Pass: sourcePassword,
 	}
 
 	targetRef, err := ref.New(plan.TargetReference.ValueString())
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	var targetUsername string
+	var targetPassword string
+	if plan.TargetUsername.ValueString() != "" && plan.TargetPassword.ValueString() != "" {
+		targetUsername = plan.TargetUsername.ValueString()
+		targetPassword = plan.TargetPassword.ValueString()
+	} else {
+		creds := r.ProviderModel.GetCredentialsFor(targetRef.Registry)
+		if creds != nil {
+			targetUsername = creds.Username
+			targetPassword = creds.Password
+		} else {
+			targetUsername = ""
+			targetPassword = ""
+		}
+	}
 	targetReg := config.Host{
 		Name: targetRef.Registry,
-		User: plan.TargetUsername.ValueString(),
-		Pass: plan.TargetPassword.ValueString(),
+		User: targetUsername,
+		Pass: targetPassword,
 	}
 	client := regclient.New(regclient.WithConfigHost(sourceReg, targetReg))
 	return client, &sourceRef, &targetRef, nil

@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // Ensure the implementation satisfies the expected interfaces.
@@ -33,6 +34,35 @@ type localHelpersProvider struct {
 	version string
 }
 
+type localHelpersProviderModel struct {
+	OciRegistryCredentials types.List `tfsdk:"oci_registry_credentials"`
+}
+
+type configuredProviderModel struct {
+	OciRegistryCredentials []credentialModel
+}
+
+func NewConfiguredModel(credentials []credentialModel) configuredProviderModel {
+	return configuredProviderModel{
+		OciRegistryCredentials: credentials,
+	}
+}
+
+func (p *configuredProviderModel) GetCredentialsFor(registry string) *credentialModel {
+	for _, creds := range p.OciRegistryCredentials {
+		if creds.Registry == registry {
+			return &creds
+		}
+	}
+	return nil
+}
+
+type credentialModel struct {
+	Registry string `tfsdk:"registry"`
+	Username string `tfsdk:"username"`
+	Password string `tfsdk:"password"`
+}
+
 func (p *localHelpersProvider) Functions(ctx context.Context) []func() function.Function {
 	return []func() function.Function{
 		NewDigestFetchFunction,
@@ -47,11 +77,53 @@ func (p *localHelpersProvider) Metadata(_ context.Context, _ provider.MetadataRe
 
 // Schema defines the provider-level schema for configuration data.
 func (p *localHelpersProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
-	resp.Schema = schema.Schema{}
+	resp.Schema = schema.Schema{
+		Attributes: map[string]schema.Attribute{
+			"oci_registry_credentials": schema.ListNestedAttribute{
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"registry": schema.StringAttribute{
+							Required: true,
+						},
+						"username": schema.StringAttribute{
+							Required: true,
+						},
+						"password": schema.StringAttribute{
+							Required: true,
+						},
+					},
+				},
+				Optional: true,
+			},
+		},
+	}
 }
 
 // Configure prepares a HashiCups API client for data sources and resources.
 func (p *localHelpersProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
+	var data localHelpersProviderModel
+	diags := req.Config.Get(ctx, &data)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// optional logic for handling null value
+	if data.OciRegistryCredentials.IsNull() || data.OciRegistryCredentials.IsUnknown() {
+		model := NewConfiguredModel(make([]credentialModel, 0))
+		resp.ResourceData = &model
+		return
+	}
+
+	elements := make([]credentialModel, 0, len(data.OciRegistryCredentials.Elements()))
+	diags = data.OciRegistryCredentials.ElementsAs(ctx, &elements, false)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	model := NewConfiguredModel(elements)
+	resp.ResourceData = &model
 }
 
 // DataSources defines the data sources implemented in the provider.
