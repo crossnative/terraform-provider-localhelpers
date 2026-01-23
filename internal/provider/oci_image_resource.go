@@ -151,6 +151,21 @@ func (r *ociImageResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.Append(diags...)
 		return
 	}
+	if err == nil {
+		targetDigest := targetManifest.GetDescriptor().Digest.String()
+		sourceDigest := sourceManifest.GetDescriptor().Digest.String()
+		if targetDigest == sourceDigest {
+			plan.TargetDigest = types.StringValue(targetDigest)
+			diags = resp.State.Set(ctx, plan)
+			resp.Diagnostics.Append(diags...)
+			return
+		}
+		err = client.ManifestDelete(context.Background(), targetRef.SetDigest(targetDigest))
+		if err != nil {
+			resp.Diagnostics.AddError("Error during Manifest delete", err.Error())
+			return
+		}
+	}
 	err = client.ImageCopy(context.Background(), *sourceRef, *targetRef)
 	if err != nil {
 		resp.Diagnostics.AddError("Error during Image copy", err.Error())
@@ -225,6 +240,26 @@ func (r *ociImageResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 	plan.SourceDigest = types.StringValue(sourceManifest.GetDescriptor().Digest.String())
+
+	targetManifest, err := client.ManifestGet(context.Background(), *targetRef)
+	if err == nil {
+		targetDigest := targetManifest.GetDescriptor().Digest.String()
+		if plan.preventOverride() && targetDigest != plan.SourceDigest.ValueString() {
+			resp.Diagnostics.AddWarning("Preventing override", "Target already exists with different Digest.")
+			return
+		}
+		if targetDigest == plan.SourceDigest.ValueString() {
+			plan.TargetDigest = plan.SourceDigest
+			diags = resp.State.Set(ctx, plan)
+			resp.Diagnostics.Append(diags...)
+			return
+		}
+		err = client.ManifestDelete(context.Background(), targetRef.SetDigest(targetDigest))
+		if err != nil {
+			resp.Diagnostics.AddError("Error during Manifest delete", err.Error())
+			return
+		}
+	}
 
 	err = client.ImageCopy(context.Background(), *sourceRef, *targetRef)
 	if err != nil {
