@@ -151,21 +151,6 @@ func (r *ociImageResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.Append(diags...)
 		return
 	}
-	if err == nil {
-		targetDigest := targetManifest.GetDescriptor().Digest.String()
-		sourceDigest := sourceManifest.GetDescriptor().Digest.String()
-		if targetDigest == sourceDigest {
-			plan.TargetDigest = types.StringValue(targetDigest)
-			diags = resp.State.Set(ctx, plan)
-			resp.Diagnostics.Append(diags...)
-			return
-		}
-		err = client.ManifestDelete(context.Background(), targetRef.SetDigest(targetDigest))
-		if err != nil {
-			resp.Diagnostics.AddError("Error during Manifest delete", err.Error())
-			return
-		}
-	}
 	err = client.ImageCopy(context.Background(), *sourceRef, *targetRef)
 	if err != nil {
 		resp.Diagnostics.AddError("Error during Image copy", err.Error())
@@ -217,7 +202,10 @@ func (r *ociImageResource) Read(ctx context.Context, req resource.ReadRequest, r
 func (r *ociImageResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	// Retrieve values from plan
 	var plan subscriptionPoolLeaseResourceModel
+	var state subscriptionPoolLeaseResourceModel
 	diags := req.Plan.Get(ctx, &plan)
+	resp.Diagnostics.Append(diags...)
+	diags = req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -241,23 +229,11 @@ func (r *ociImageResource) Update(ctx context.Context, req resource.UpdateReques
 	}
 	plan.SourceDigest = types.StringValue(sourceManifest.GetDescriptor().Digest.String())
 
-	targetManifest, err := client.ManifestGet(context.Background(), *targetRef)
+	priorRef, err := ref.New(state.TargetReference.ValueString())
 	if err == nil {
-		targetDigest := targetManifest.GetDescriptor().Digest.String()
-		if plan.preventOverride() && targetDigest != plan.SourceDigest.ValueString() {
-			resp.Diagnostics.AddWarning("Preventing override", "Target already exists with different Digest.")
-			return
-		}
-		if targetDigest == plan.SourceDigest.ValueString() {
-			plan.TargetDigest = plan.SourceDigest
-			diags = resp.State.Set(ctx, plan)
-			resp.Diagnostics.Append(diags...)
-			return
-		}
-		err = client.ManifestDelete(context.Background(), targetRef.SetDigest(targetDigest))
+		err = client.TagDelete(context.Background(), priorRef)
 		if err != nil {
-			resp.Diagnostics.AddError("Error during Manifest delete", err.Error())
-			return
+			resp.Diagnostics.AddWarning("Could not delete old Tag", err.Error())
 		}
 	}
 
